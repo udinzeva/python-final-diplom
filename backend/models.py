@@ -115,4 +115,45 @@ class ProductInfo(models.Model):
         ]
 
     def __str__(self):
-        return self.external_id
+        return str(self.external_id)
+
+
+class Parameter(models.Model):
+    """Название характеристики товара"""
+
+    name = models.CharField(
+        max_length=100,
+        unique=True
+    )
+
+    def __str__(self):
+        return self.name
+
+
+class ProductParameter(models.Model):
+    """Значение характеристики предложения поставщика"""
+
+    product_info = models.ForeignKey(
+        ProductInfo,
+        on_delete=models.CASCADE,
+        related_name='product_parameters'
+    )
+
+    parameter = models.ForeignKey(
+        Parameter,
+        on_delete=models.CASCADE,
+        related_name='product_parameters'
+    )
+
+    value = models.CharField(max_length=255)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['product_info', 'parameter'],
+                name='unique_product_parameter'
+            )
+        ]
+
+    def __str__(self):
+        return f'{self.parameter}: {self.value}'
