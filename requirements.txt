@@ -3,3 +3,4 @@ djangorestframework~=3.16.0
 requests~=2.32.0
 PyYAML~=6.0
 django-rest-passwordreset~=1.6.0
+python-dotenv>=1.0,<2.0
