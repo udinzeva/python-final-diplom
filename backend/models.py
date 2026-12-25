@@ -69,3 +69,50 @@ class Category(models.Model):
         return self.name
 
 
+class Product(models.Model):
+    """Товар в общем каталоге"""
+
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True)
+
+    category = models.ForeignKey(
+        Category,
+        on_delete=models.PROTECT,
+        related_name='products'
+    )
+
+    def __str__(self):
+        return self.name
+
+
+class ProductInfo(models.Model):
+    """Предложение товара от конкретного поставщика"""
+
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.PROTECT,
+        related_name='product_infos'
+    )
+
+    shop = models.ForeignKey(
+        Shop,
+        on_delete=models.PROTECT,
+        related_name='product_infos'
+    )
+
+    external_id = models.PositiveIntegerField()
+    model = models.CharField(max_length=255, blank=True)
+    quantity = models.PositiveIntegerField()
+    price = models.DecimalField(max_digits=12, decimal_places=2)
+    price_rrc = models.DecimalField(max_digits=12, decimal_places=2)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['shop', 'external_id'],
+                name='unique_shop_external_id'
+            )
+        ]
+
+    def __str__(self):
+        return self.external_id
