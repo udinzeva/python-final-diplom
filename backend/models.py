@@ -9,6 +9,17 @@ USER_TYPE_CHOICES = (
     ('buyer', 'Покупатель')
 )
 
+# Возможные статусы заказа
+STATE_CHOICES = (
+    ('basket', 'Корзина'),
+    ('new', 'Новый'),
+    ('confirmed', 'Подтвержден'),
+    ('assembled', 'Собран'),
+    ('sent', 'Отправлен'),
+    ('delivered', 'Доставлен'),
+    ('canceled', 'Отменен')
+)
+
 class User(AbstractUser):
     """Модель пользователя сервиса закупок"""
 
@@ -157,3 +168,81 @@ class ProductParameter(models.Model):
 
     def __str__(self):
         return f'{self.parameter}: {self.value}'
+
+
+class Contact(models.Model):
+    """Контактные данные и адрес доставки пользователя"""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='contacts'
+    )
+
+    city = models.CharField(max_length=100)
+    street = models.CharField(max_length=100)
+    house = models.CharField(max_length=15, blank=True)
+    structure = models.CharField(max_length=15, blank=True)
+    building = models.CharField(max_length=15, blank=True)
+    apartment = models.CharField(max_length=15, blank=True)
+    phone = models.CharField(max_length=20)
+
+    def __str__(self):
+        return f'{self.city}, {self.street}, {self.house}'
+
+
+class Order(models.Model):
+    """Заказ покупателя"""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='orders'
+    )
+
+    dt = models.DateTimeField(auto_now_add=True)
+
+    state = models.CharField(
+        max_length=15,
+        choices=STATE_CHOICES,
+        default='basket'
+    )
+
+    contact = models.ForeignKey(
+        Contact,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+    )
+
+    def __str__(self):
+        return f'Заказ №{self.pk}'
+
+
+class OrderItem(models.Model):
+    """Товарная позиция заказа"""
+
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.CASCADE,
+        related_name='ordered_items'
+    )
+
+    product_info = models.ForeignKey(
+        ProductInfo,
+        on_delete=models.PROTECT,
+        related_name='ordered_items'
+    )
+
+    quantity = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['order', 'product_info'],
+                name='unique_order_item'
+            )
+        ]
+
+    def __str__(self):
+        return f'{self.product_info}: {self.quantity} шт.'
