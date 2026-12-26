@@ -2,6 +2,7 @@ from django.db import models
 from django.contrib.auth.models import AbstractUser
 from django.conf import settings
 from .managers import UserManager
+from django_rest_passwordreset.tokens import get_token_generator
 
 # Типы пользователей сервиса
 USER_TYPE_CHOICES = (
@@ -246,3 +247,29 @@ class OrderItem(models.Model):
 
     def __str__(self):
         return f'{self.product_info}: {self.quantity} шт.'
+
+
+class ConfirmEmailToken(models.Model):
+    """Токен подтверждения электронной почты"""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='confirm_email_tokens'
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    key = models.CharField(max_length=64, unique=True)
+
+    @staticmethod
+    def generate_key():
+        return get_token_generator().generate_token()
+
+    def save(self, *args, **kwargs):
+        # Генерируем токен, если он еще не создан
+        if not self.key:
+            self.key = self.generate_key()
+
+        return super().save(*args, **kwargs)
+
