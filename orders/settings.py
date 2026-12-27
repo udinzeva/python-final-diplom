@@ -128,3 +128,7 @@ STATIC_URL = 'static/'
 # Используем собственную модель пользователя
 AUTH_USER_MODEL = 'backend.User'
 
+# Вывод писем в консоль при разработке
+EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+
+DEFAULT_FROM_EMAIL = 'no-reply@example.com'
