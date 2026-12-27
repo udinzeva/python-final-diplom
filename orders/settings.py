@@ -43,6 +43,8 @@ INSTALLED_APPS = [
 
     # Сторонние приложения
     'rest_framework',
+    'rest_framework.authtoken',
+    'django_rest_passwordreset',
 
     # Приложения проекта
     'backend.apps.BackendConfig',
@@ -132,3 +134,10 @@ AUTH_USER_MODEL = 'backend.User'
 EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 
 DEFAULT_FROM_EMAIL = 'no-reply@example.com'
+
+# Настройки Django REST Framework
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.TokenAuthentication',
+    ]
+}

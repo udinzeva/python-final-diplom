@@ -2,6 +2,7 @@ from rest_framework import serializers
 from .models import User
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
+from django.contrib.auth import authenticate
 
 class RegisterSerializer(serializers.ModelSerializer):
     """Сериализатор регистрации пользователя"""
@@ -58,3 +59,27 @@ class ConfirmEmailSerializer(serializers.Serializer):
 
     email = serializers.EmailField()
     token = serializers.CharField(max_length=64)
+
+
+class LoginSerializer(serializers.Serializer):
+    """Сериализатор для входа пользователя"""
+
+    email = serializers.EmailField()
+    password = serializers.CharField(
+        write_only=True,
+        trim_whitespace=False
+    )
+
+    def validate(self, attrs):
+        user = authenticate(
+            email=attrs.get('email'),
+            password=attrs.get('password')
+        )
+
+        if user is None:
+            raise serializers.ValidationError(
+                'Неверный email или пароль'
+            )
+
+        attrs['user'] = user
+        return attrs

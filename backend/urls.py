@@ -1,11 +1,19 @@
-from django.urls import path
-from .views import RegisterView, ConfirmEmailView
-
+from django.urls import path, include
+from .views import RegisterView, ConfirmEmailView, LoginView
 
 urlpatterns = [
-    path('user/register', RegisterView.as_view(), name='user-register'),
+    path('user/register',
+         RegisterView.as_view(),
+         name='user-register'),
+
     path('user/register/confirm',
          ConfirmEmailView.as_view(),
          name='user-register-confirm'),
+
+    path('user/login', LoginView.as_view()),
+
+    path('user/password_reset/',
+         include('django_rest_passwordreset.urls'),
+         name='password-reset'),
 ]
 
