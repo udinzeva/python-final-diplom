@@ -1,5 +1,10 @@
 from django.urls import path, include
-from .views import RegisterView, ConfirmEmailView, LoginView
+from .views import (RegisterView,
+                    ConfirmEmailView,
+                    LoginView,
+                    ShopView,
+                    CategoryView,
+                    ProductInfoView)
 
 urlpatterns = [
     path('user/register',
@@ -15,5 +20,11 @@ urlpatterns = [
     path('user/password_reset/',
          include('django_rest_passwordreset.urls'),
          name='password-reset'),
+
+    path('shops', ShopView.as_view(), name='shops'),
+
+    path('categories', CategoryView.as_view(), name='categories'),
+
+    path('products', ProductInfoView.as_view(), name='products'),
 ]
 
