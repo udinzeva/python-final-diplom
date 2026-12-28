@@ -216,6 +216,15 @@ class Order(models.Model):
         null=True,
     )
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user'],
+                condition=models.Q(state='basket'),
+                name='unique_user_basket'
+            )
+        ]
+
     def __str__(self):
         return f'Заказ №{self.pk}'
 

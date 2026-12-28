@@ -1,23 +1,36 @@
-from secrets import token_bytes
-
-from django.shortcuts import render
+import json
+from dataclasses import field
 
 from django.core.mail import send_mail
 from django.db import transaction
 from django.db.models import Q
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.authtoken.models import Token
+from rest_framework.exceptions import ValidationError
 from rest_framework import status
-from .models import ConfirmEmailToken, Shop, Category, ProductInfo
-from .serializers import (RegisterSerializer,
-                          ConfirmEmailSerializer,
-                          LoginSerializer,
-                          ShopSerializer,
-                          CategorySerializer,
-                          ProductInfoSerializer,
-                          ProductFilterSerializer)
+from rest_framework import serializers
+from .models import (
+    ConfirmEmailToken,
+    Shop,
+    Category,
+    ProductInfo,
+    Order,
+    OrderItem
+)
+from .serializers import (
+    RegisterSerializer,
+    ConfirmEmailSerializer,
+    LoginSerializer,
+    ShopSerializer,
+    CategorySerializer,
+    ProductInfoSerializer,
+    ProductFilterSerializer,
+    BasketAddItemSerializers,
+    BasketSerializer,
+    BasketUpdateItemSerializers
+)
 
 
 class RegisterView(APIView):
@@ -174,3 +187,213 @@ class ProductInfoView(APIView):
         )
 
         return Response(serializer.data)
+
+
+class BasketView(APIView):
+    """Управление корзиной покупателя"""
+
+    permission_classes = [IsAuthenticated]
+
+
+    def get(self, request):
+        # Проверяем роль пользователя
+        if request.user.type != 'buyer':
+            return Response(
+                {'error': 'Доступ разрешен только покупателям'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Получаем корзину текущего пользователя
+        basket = Order.objects.filter(
+            user=request.user,
+            state='basket'
+        ).first()
+
+        if basket is None:
+            return Response({
+                'id': None,
+                'state': 'basket',
+                'ordered_items': [],
+                'total_sum': 0
+            })
+
+        serializer = BasketSerializer(basket)
+        return Response(serializer.data)
+
+    @transaction.atomic
+    def post(self, request):
+        # Проверяем роль пользователя
+        if request.user.type != 'buyer':
+            return Response(
+                {'error': 'Доступ разрешен только покупателям'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Получаем список добавляемых товаров
+        items = self.get_request_items(request)
+
+        serializer = BasketAddItemSerializers(
+            data=items,
+            many=True,
+            allow_empty=False
+        )
+        serializer.is_valid(raise_exception=True)
+
+        # Получаем или создаем корзину покупателя
+        basket, created = Order.objects.get_or_create(
+            user=request.user,
+            state='basket'
+        )
+
+        for item in serializer.validated_data:
+            product_info = item['product_info']
+            quantity = item['quantity']
+
+            # Получаем или создаем позицию корзины
+            order_item, created = OrderItem.objects.get_or_create(
+                order=basket,
+                product_info=product_info,
+                defaults={'quantity': 0}
+            )
+
+            new_quantity = order_item.quantity + quantity
+
+            # Проверяем достаточность остатка
+            if new_quantity > product_info.quantity:
+                raise ValidationError(
+                    {'quantity': 'Недостаточно товара на складе'}
+                )
+
+            order_item.quantity = new_quantity
+            order_item.save(update_fields=['quantity'])
+
+        return Response(BasketSerializer(basket).data)
+
+
+    def get_request_items(self, request):
+        """Получение списка позиций из запроса"""
+
+        items = request.data.get('items')
+
+        if isinstance(items, str):
+            try:
+                items = json.loads(items)
+            except json.JSONDecodeError:
+                raise ValidationError(
+                    {'items': 'Некорректный формат JSON'}
+                )
+        return items
+
+
+    @transaction.atomic
+    def put(self, request):
+        # Проверяем роль пользователя
+        if request.user.type != 'buyer':
+            return Response(
+                {'error': 'Доступ разрешен только покупателям'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        items = self.get_request_items(request)
+
+        serializer = BasketUpdateItemSerializers(
+            data=items,
+            many=True,
+            allow_empty=False
+        )
+        serializer.is_valid(raise_exception=True)
+
+        # Получаем корзину текущего покупателя
+        basket = Order.objects.filter(
+            user=request.user,
+            state='basket'
+        ).first()
+
+        if basket is None:
+            raise ValidationError(
+                {'error': 'Корзина не найдена'}
+            )
+
+        for item in serializer.validated_data:
+            # Ищем позицию только в корзине покупателя
+            order_item = OrderItem.objects.filter(
+                id=item['id'],
+                order=basket
+            ).first()
+
+            if order_item is None:
+                raise ValidationError(
+                    {'id': 'Позиция не найдена'}
+                )
+
+            product_info = order_item.product_info
+
+            # Проверяем доступность поставщика и остаток
+            if not product_info.shop.state:
+                raise ValidationError(
+                    {'error': 'Магазин не принимает заказы'}
+                )
+
+            if item['quantity'] > product_info.quantity:
+                raise ValidationError(
+                    {'quantity': 'Недостаточно товара на складе'}
+                )
+
+            # Устанавливаем новое количество
+            order_item.quantity = item['quantity']
+            order_item.save(update_fields=['quantity'])
+
+        return Response(BasketSerializer(basket).data)
+
+
+    @transaction.atomic
+    def delete(self, request):
+        # Проверяем пароль пользователя
+        if request.user.type != 'buyer':
+            return Response(
+                {'error': 'Доступ разрешен только покупателям'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        items = request.data.get('items')
+
+        # Преобразуем строку ID в список
+        if isinstance(items, str):
+            items = items.split(',')
+
+        # Проверяем список идентификаторов
+        field = serializers.ListField(
+            child=serializers.IntegerField(min_value=1),
+            allow_empty=False
+        )
+        item_ids = field.run_validation(items)
+
+        # Получаем корзину покупателя
+        basket = Order.objects.filter(
+            user=request.user,
+            state='basket'
+        ).first()
+
+        if basket is None:
+            raise ValidationError(
+                {'error': 'Корзина не найдена'}
+            )
+
+        # Получаем удаляемые позиции
+        order_items = OrderItem.objects.filter(
+            order=basket,
+            id__in=item_ids
+        )
+
+        # Проверяем существование всех позиций
+        if order_items.count() != len(set(item_ids)):
+            raise ValidationError(
+                {'items': 'Позиции не найдены'}
+            )
+
+        order_items.delete()
+        return Response(BasketSerializer(basket).data)
+
+
+
+

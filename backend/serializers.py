@@ -1,8 +1,16 @@
 from rest_framework import serializers
-from .models import User, Shop, Category, Product, ProductInfo, ProductParameter
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.contrib.auth import authenticate
+from .models import (User,
+                     Shop,
+                     Category,
+                     Product,
+                     ProductInfo,
+                     ProductParameter,
+                     Order,
+                     OrderItem)
+
 
 class RegisterSerializer(serializers.ModelSerializer):
     """Сериализатор регистрации пользователя"""
@@ -17,6 +25,15 @@ class RegisterSerializer(serializers.ModelSerializer):
             'company',
             'position'
         )
+
+        extra_kwargs = {
+            'first_name': {'required': True},
+            'last_name': {'required': True},
+            'password': {
+                'write_only': True,
+                'trim_whitespace': False
+            }
+        }
 
     def validate(self, attrs):
         """Проверка надежности пароля"""
@@ -43,15 +60,6 @@ class RegisterSerializer(serializers.ModelSerializer):
             is_active=False,
             **validated_data
         )
-
-    extra_kwargs = {
-        'first_name': {'required': True},
-        'last_name': {'required': True},
-        'password': {
-            'write_only': True,
-            'trim_whitespace': False
-        }
-    }
 
 
 class ConfirmEmailSerializer(serializers.Serializer):
@@ -115,7 +123,7 @@ class ProductParameterSerializer(serializers.ModelSerializer):
     """Сериализатор характеристик товара"""
 
     parameter = serializers.CharField(
-        source='parameter_name',
+        source='parameter.name',
         read_only=True
     )
 
@@ -166,3 +174,66 @@ class ProductFilterSerializer(serializers.Serializer):
         required=False,
         allow_blank=True
     )
+
+
+class OrderItemSerializer(serializers.ModelSerializer):
+    """Сериализатор товарной позиции заказа"""
+
+    product_info = ProductInfoSerializer(read_only=True)
+    total_sum = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OrderItem
+        fields = (
+            'id',
+            'product_info',
+            'quantity',
+            'total_sum'
+        )
+
+    def get_total_sum(self, obj):
+        # Рассчитываем стоимость позиции заказа
+        return obj.product_info.price * obj.quantity
+
+
+class BasketSerializer(serializers.ModelSerializer):
+    """Сериализатор корзины покупателя"""
+
+    ordered_items = OrderItemSerializer(many=True, read_only=True)
+    total_sum = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Order
+        fields = (
+            'id',
+            'state',
+            'ordered_items',
+            'total_sum'
+        )
+
+    def get_total_sum(self, obj):
+        # Рассчитываем общую стоимость корзины
+        return sum(
+            item.product_info.price * item.quantity
+            for item in obj.ordered_items.all()
+        )
+
+
+class BasketAddItemSerializers(serializers.Serializer):
+    """Проверка данных при добавлении товара в корзину"""
+
+    product_info = serializers.PrimaryKeyRelatedField(
+        queryset=ProductInfo.objects.filter(
+            shop__state=True,
+            quantity__gt=0
+        )
+    )
+    quantity = serializers.IntegerField(min_value=1)
+
+
+class BasketUpdateItemSerializers(serializers.Serializer):
+    """Проверка данных при изменении количества товара"""
+
+    id = serializers.IntegerField(min_value=1)
+    quantity = serializers.IntegerField(min_value=1)
+
