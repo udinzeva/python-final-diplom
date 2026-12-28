@@ -180,6 +180,10 @@ class Contact(models.Model):
         related_name='contacts'
     )
 
+    first_name = models.CharField(max_length=150)
+    last_name = models.CharField(max_length=150)
+    middle_name = models.CharField(max_length=150, blank=True)
+    email = models.EmailField()
     city = models.CharField(max_length=100)
     street = models.CharField(max_length=100)
     house = models.CharField(max_length=15, blank=True)

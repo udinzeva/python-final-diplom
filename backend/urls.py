@@ -5,7 +5,8 @@ from .views import (RegisterView,
                     ShopView,
                     CategoryView,
                     ProductInfoView,
-                    BasketView)
+                    BasketView,
+                    ContactView)
 
 urlpatterns = [
     path('user/register',
@@ -29,5 +30,7 @@ urlpatterns = [
     path('products', ProductInfoView.as_view(), name='products'),
 
     path('basket', BasketView.as_view(), name='basket'),
+
+    path('user/contact', ContactView.as_view(), name='user-contact'),
 ]
 

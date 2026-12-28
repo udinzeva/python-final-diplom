@@ -9,7 +9,8 @@ from .models import (User,
                      ProductInfo,
                      ProductParameter,
                      Order,
-                     OrderItem)
+                     OrderItem,
+                     Contact)
 
 
 class RegisterSerializer(serializers.ModelSerializer):
@@ -236,4 +237,27 @@ class BasketUpdateItemSerializers(serializers.Serializer):
 
     id = serializers.IntegerField(min_value=1)
     quantity = serializers.IntegerField(min_value=1)
+
+
+class ContactSerializer(serializers.ModelSerializer):
+    """Сериализатор контактных данных и адресов доставки"""
+
+    class Meta:
+        model = Contact
+        fields = (
+            'id',
+            'last_name',
+            'middle_name',
+            'first_name',
+            'email',
+            'phone',
+            'city',
+            'street',
+            'house',
+            'structure',
+            'building',
+            'apartment'
+        )
+
+        read_only_fields = ('id',)
 

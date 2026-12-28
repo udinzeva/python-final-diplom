@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.authtoken.models import Token
 from rest_framework.exceptions import ValidationError
+from rest_framework.generics import get_object_or_404
 from rest_framework import status
 from rest_framework import serializers
 from .models import (
@@ -17,7 +18,8 @@ from .models import (
     Category,
     ProductInfo,
     Order,
-    OrderItem
+    OrderItem,
+    Contact
 )
 from .serializers import (
     RegisterSerializer,
@@ -29,7 +31,8 @@ from .serializers import (
     ProductFilterSerializer,
     BasketAddItemSerializers,
     BasketSerializer,
-    BasketUpdateItemSerializers
+    BasketUpdateItemSerializers,
+    ContactSerializer
 )
 
 
@@ -395,5 +398,79 @@ class BasketView(APIView):
         return Response(BasketSerializer(basket).data)
 
 
+class ContactView(APIView):
+    """Управление контактами и адресами доставки"""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        """Получение контактов текущего пользователя"""
+        contacts = Contact.objects.filter(user=request.user)
+        serializer = ContactSerializer(contacts, many=True)
+
+        return Response(serializer.data)
+
+    def post(self, request):
+        """Создание нового контакта"""
+        data = request.data.copy()
+
+        # Используем данные пользователя, если получатель не указан
+        data.setdefault('first_name', request.user.first_name)
+        data.setdefault('last_name', request.user.last_name)
+        data.setdefault('email', request.user.email)
+
+        serializer = ContactSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save( user=request.user)
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_201_CREATED
+        )
+
+    def put(self, request):
+        """Изменение существующего контакта"""
+        contact = get_object_or_404(
+            Contact,
+            id=request.data.get('id'),
+            user=request.user
+        )
+
+        serializer = ContactSerializer(
+            contact,
+            data=request.data,
+            partial=True
+        )
+
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(serializer.data)
+
+    def delete(self, request):
+        """Удаление контактов текущего пользователя"""
+        items = request.data.get('items', '')
+
+        try:
+            contact_ids = {int(item) for item in items.split(',')}
+        except (ValueError, AttributeError):
+            return Response(
+                {'error': 'Некорректный список ID контактов'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        contacts = Contact.objects.filter(
+            user=request.user,
+            id__in=contact_ids
+        )
+
+        if contacts.count() != len(contact_ids):
+            return Response(
+                {'error': 'Один или несколько контактов не найдены'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        contacts.delete()
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
