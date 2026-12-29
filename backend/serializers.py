@@ -261,3 +261,83 @@ class ContactSerializer(serializers.ModelSerializer):
 
         read_only_fields = ('id',)
 
+class OrderCreateSerializer(serializers.Serializer):
+    """Проверка входных данных при оформлении заказа"""
+
+    id = serializers.IntegerField(min_value=1)
+    contact = serializers.IntegerField(min_value=1)
+
+
+class OrderHistoryItemSerializer(serializers.ModelSerializer):
+    """Товарная позиция оформленного заказа"""
+
+    product_name = serializers.CharField(
+        source='product_info.product.name',
+        read_only=True
+    )
+
+    shop_name = serializers.CharField(
+        source='product_info.shop.name',
+        read_only=True
+    )
+
+    total_sum = serializers.SerializerMethodField()
+
+    class Meta:
+        model = OrderItem
+        fields = (
+            'id',
+            'product_name',
+            'shop_name',
+            'quantity',
+            'price',
+            'total_sum',
+        )
+
+    def get_total_sum(self, obj):
+        return f'{obj.price * obj.quantity:.2f}'
+
+
+class OrderHistorySerializer(serializers.ModelSerializer):
+    """Сериализатор оформленного заказа"""
+
+    ordered_items = OrderHistoryItemSerializer(
+        many=True,
+        read_only=True
+    )
+
+    total_sum = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Order
+        fields = (
+            'id',
+            'placed_at',
+            'state',
+            'ordered_items',
+            'total_sum',
+            'contact_snapshot',
+        )
+
+    def get_total_sum(self, obj):
+        total = sum(
+            item.price * item.quantity
+            for item in obj.ordered_items.all()
+        )
+
+        return f'{total:.2f}'
+
+
+class OrderStatusSerializer(serializers.Serializer):
+    """Изменение статуса заказа"""
+
+    id = serializers.IntegerField(min_value=1)
+
+    state = serializers.ChoiceField(
+        choices=[
+            'confirmed',
+            'assembled',
+            'sent',
+            'delivered'
+        ]
+    )

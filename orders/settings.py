@@ -135,6 +135,11 @@ EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
 
 DEFAULT_FROM_EMAIL = 'no-reply@example.com'
 
+# Получатель уведомлений о новых заказах
+ADMINS = [
+    ('Администратор', os.getenv('ADMIN_EMAIL', 'admin@example.com')),
+]
+
 # Настройки Django REST Framework
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [

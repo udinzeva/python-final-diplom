@@ -220,6 +220,12 @@ class Order(models.Model):
         null=True,
     )
 
+    # Контактные данные на момент оформления заказа
+    contact_snapshot = models.JSONField(default=dict, blank=True)
+
+    # Дата и время оформления заказа
+    placed_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         constraints = [
             models.UniqueConstraint(
@@ -249,6 +255,14 @@ class OrderItem(models.Model):
     )
 
     quantity = models.PositiveIntegerField()
+
+    # Цена единицы товара на момент оформления заказа
+    price = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True
+    )
 
     class Meta:
         constraints = [

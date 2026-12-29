@@ -3,7 +3,8 @@ from dataclasses import field
 
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, F, Prefetch
+from django.utils import timezone
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -12,6 +13,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.generics import get_object_or_404
 from rest_framework import status
 from rest_framework import serializers
+from .notifications import send_order_notifications
 from .models import (
     ConfirmEmailToken,
     Shop,
@@ -19,7 +21,7 @@ from .models import (
     ProductInfo,
     Order,
     OrderItem,
-    Contact
+    Contact, Product
 )
 from .serializers import (
     RegisterSerializer,
@@ -32,7 +34,10 @@ from .serializers import (
     BasketAddItemSerializers,
     BasketSerializer,
     BasketUpdateItemSerializers,
-    ContactSerializer
+    ContactSerializer,
+    OrderCreateSerializer,
+    OrderHistorySerializer,
+    OrderStatusSerializer
 )
 
 
@@ -472,5 +477,220 @@ class ContactView(APIView):
         contacts.delete()
 
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class OrderView(APIView):
+    """Оформление и просмотр заказов покупателя"""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        # История заказов доступна покупателям
+        if request.user.type != 'buyer':
+            return Response(
+                {'detail': 'Доступ разрешён только покупателям'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Получаем оформленные заказы текущего покупателя
+        orders = Order.objects.filter(
+            user=request.user
+        ).exclude(
+            state='basket'
+        ).prefetch_related(
+            Prefetch(
+                'ordered_items',
+                queryset=OrderItem.objects.select_related(
+                    'product_info__product',
+                    'product_info__shop'
+                )
+            )
+        ).order_by('-placed_at', '-id')
+
+        # Получаем ID конкретного заказа из параметров запроса
+        order_id = request.query_params.get('id')
+
+        if order_id is not None:
+            try:
+                order_id = int(order_id)
+
+                if order_id <= 0:
+                    raise ValueError
+
+            except ValueError:
+                raise ValidationError(
+                    'ID заказа должен быть положительным целым числом'
+                )
+
+            order = get_object_or_404(orders, id=order_id)
+            serializer = OrderHistorySerializer(order)
+
+            return Response(serializer.data)
+
+        serializer = OrderHistorySerializer(orders, many=True)
+
+        return Response(serializer.data)
+
+    @transaction.atomic
+    def post(self, request):
+        # Оформлять заказы могут только покупатели
+        if request.user.type != 'buyer':
+            return Response(
+                {'detail': 'Доступ разрешен только покупателям'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        serializer = OrderCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        # Получаем корзину текущего покупателя
+        order = get_object_or_404(
+            Order,
+            id=serializer.validated_data['id'],
+            user=request.user,
+            state = 'basket'
+        )
+
+        # Получаем контакт текущего покупателя
+        contact = get_object_or_404(
+            Contact,
+            id=serializer.validated_data['contact'],
+            user = request.user
+        )
+
+        # Проверяем наличие товаров в корзине
+        if not order.ordered_items.exists():
+            return Response(
+                {'detail': 'Корзина пуста'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Получаем позиции корзины вместе с предложениями и магазинами
+        items = list(
+            order.ordered_items.select_related(
+                'product_info__shop'
+            )
+        )
+
+        items = list(
+            order.ordered_items.select_related(
+                'product_info__shop',
+                'product_info__product'
+            )
+        )
+
+
+        # Проверяем доступность поставщиков и остатки товаров
+        for item in items:
+            product_info = item.product_info
+
+            if not product_info.shop.state:
+                return Response(
+                    {'detail': 'Магазин не принимает заказы'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            if item.quantity > product_info.quantity:
+                return Response(
+                    {'detail': 'Недостаточно товара на складе'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        # Фиксируем цены товаров на момент оформления
+        for item in items:
+            item.price = item.product_info.price
+
+        # Сохраняем контактные данные и дату оформления
+        order.contact = contact
+        order.contact_snapshot = dict(ContactSerializer(contact).data)
+        order.placed_at = timezone.now()
+
+        # Переводим корзину в новый заказ
+        order.state = 'new'
+
+        updated = Order.objects.filter(
+            id=order.id,
+            user=request.user,
+            state = 'basket'
+        ).update(
+            state=order.state,
+            contact=contact,
+            contact_snapshot=order.contact_snapshot,
+            placed_at=order.placed_at
+        )
+
+        if not updated:
+            raise ValidationError('Корзина уже оформлена')
+
+        # Списываем остатки и сохраняем цены товаров
+        for item in items:
+            updated = ProductInfo.objects.filter(
+                id=item.product_info_id,
+                quantity__gte=item.quantity,
+                shop__state=True
+            ).update(
+                quantity=F('quantity') - item.quantity
+            )
+
+            if not updated:
+                raise ValidationError(
+                    'Товар недоступен или недостаточно остатков'
+                )
+
+            item.save(update_fields=['price'])
+
+        # Отправляем письма только после успешной транзакции
+        transaction.on_commit(
+            lambda: send_order_notifications(order, items),
+            robust=True
+        )
+
+        return Response(
+            {'id': order.id, 'state': order.state},
+            status=status.HTTP_200_OK
+        )
+
+    def patch(self, request):
+        # Изменять статус может только администратор
+        if not request.user.is_staff:
+            return Response(
+                {'detail': 'Доступ разрешён только администратору'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        serializer = OrderStatusSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        order = get_object_or_404(
+            Order.objects.exclude(state='basket'),
+            id=serializer.validated_data['id']
+        )
+
+        # Допустимые переходы между статусами
+        transitions = {
+            'new': 'confirmed',
+            'confirmed': 'assembled',
+            'assembled': 'sent',
+            'sent': 'delivered'
+        }
+
+        new_state = serializer.validated_data['state']
+
+        if transitions.get(order.state) != new_state:
+            raise ValidationError(
+                'Недопустимый переход между статусами'
+            )
+
+        updated = Order.objects.filter(
+            id=order.id,
+            state=order.state
+        ).update(state=new_state)
+
+        if not updated:
+            raise ValidationError('Статус заказа уже изменился')
+
+        return Response(
+            {'id': order.id, 'state': new_state}
+        )
 
 
